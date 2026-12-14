@@ -291,7 +291,7 @@ input[type=range]{flex:1;min-width:0;accent-color:var(--acc);height:30px;margin:
     <div class="panel">
       <div class="ph"><div class="ico"><i data-i="key"></i></div><div><b id="licTit">Attiva Goal Recorder</b><p class="mut" id="licSub">Scrivi la chiave della tua squadra: te la dà la Lega Amatori Calcio Treviso. È la stessa di Goal Extractor.</p></div></div>
       <div class="licsq" id="licSq" hidden></div>
-      <input id="licK" class="tin licin" placeholder="LACT-XXXX-XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="32" aria-label="Chiave della squadra">
+      <input id="licK" class="tin licin" placeholder="LACT-XXXX-XXXX-XXXX-XXXX" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="40" aria-label="Chiave della squadra">
       <p id="licMsg" class="msg"></p>
       <button class="pri big" id="licOk">Attiva</button>
     </div>
@@ -618,10 +618,8 @@ async function licPoi(fn){
   else if(!$('#lic').hidden)licMostra(r2);
 }
 function licWire(){
-  $('#licK').addEventListener('input',()=>{const el=$('#licK'),fine=el.selectionStart===el.value.length;
-    const v=el.value.toUpperCase().replace(/[^0-9A-Z]/g,''),c=v.startsWith('LACT')?v.slice(4):v;
-    const f=c?'LACT-'+(c.match(/.{1,4}/g)||[]).slice(0,4).join('-'):v;if(fine&&f!==el.value)el.value=f;
-    $('#licMsg').textContent='';licEtichetta()});
+  // niente riscrittura mentre si scrive (scrivendo «LACT-» diventava «LACT-LACT-»): la chiave si sistema quando la si controlla (licNorm)
+  $('#licK').addEventListener('input',()=>{$('#licMsg').textContent='';licEtichetta()});
   $('#licK').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#licOk').click()}});
   $('#licOk').onclick=async()=>{
     const b=$('#licOk'),k=$('#licK').value.trim();b.disabled=true;b.textContent='Controllo…';
