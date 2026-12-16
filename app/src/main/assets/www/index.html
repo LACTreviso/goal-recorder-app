@@ -658,6 +658,7 @@ async function keepAwake(){if(NAT){try{NAT.schermoAcceso(true)}catch(e){}return}
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden&&MODE!=='home')keepAwake();
   if(MODE==='cam')sendSt();
+  if(MODE==='cam'&&!document.hidden&&K.v&&!K.R&&!K.switching)setTimeout(()=>{if(!K.R&&(!audioOk()||K.v.readyState!=='live'))riprendiAudio()},800);
 });
 function isRecording(){return MODE==='ctrl'?ctrlAnyRec():MODE==='cam'?!!K.R:false}
 window.addEventListener('beforeunload',e=>{if(isRecording()){e.preventDefault();e.returnValue=''}});
@@ -832,6 +833,7 @@ function renderCam(n){
     else if(st.arming){s='Avvio…';k='rec'}
     else if(st.switching){s='Cambio lente…';k='warn'}
     else{s='Pronta';k='ok'}
+    if(st.mic===false&&!st.hidden){s+=' · senza audio!';if(k!=='rec')k='bad'}
   }
   if(el.state.textContent!==s)el.state.textContent=s;
   el.state.className='state '+k;
@@ -1102,9 +1104,25 @@ function vcons(id,zoom){
   if(zoom)c.zoom=true;
   return c;
 }
+/* Microfono: su iPhone (Safari) l'audio si spegne quando la pagina va in background o quando si riapre la fotocamera
+   da sola: il video poi veniva salvato senza audio. Si controlla sempre e lo si riprende insieme al video. */
+const AC={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+function audioOk(){return!!(K.a&&K.a.readyState==='live'&&!K.a.muted&&K.a.enabled)}
+function bindAudio(a){
+  if(!a)return;
+  const f=()=>{if(K.a!==a)return;updCamUI();sendSt();if(!K.R)setTimeout(()=>{if(K.a===a&&!audioOk()&&!K.R)riprendiAudio()},1200)};
+  a.onended=f;a.onmute=f;a.onunmute=()=>{if(K.a===a){updCamUI();sendSt()}};
+}
+let audT=0;
+async function riprendiAudio(subito){
+  if(K.R||K.switching||!K.v)return false;
+  if(!subito&&Date.now()-audT<20000)return false;              // da solo al massimo una volta ogni 20 s
+  audT=Date.now();
+  return reopenVideo(K.v.getSettings().deviceId);
+}
 async function openMedia(){
   const lens=LS.get('lens'+K.name,null);
-  const ac={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+  const ac=AC;
   const T=[];
   if(lens)T.push({video:vcons(lens,1),audio:ac},{video:vcons(lens,0),audio:ac});
   T.push({video:vcons(null,1),audio:ac},{video:vcons(null,0),audio:ac},{video:vcons(null,0)});
@@ -1115,7 +1133,7 @@ async function openMedia(){
     camErr('Fotocamera non accessibile ('+(err&&err.name||'?')+'). Consenti fotocamera e microfono a questo sito nelle impostazioni del browser e ricarica la pagina.',true);
     return false;
   }
-  K.v=s.getVideoTracks()[0];K.a=s.getAudioTracks()[0]||null;
+  K.v=s.getVideoTracks()[0];K.a=s.getAudioTracks()[0]||null;bindAudio(K.a);
   K.lenses=await listLenses();
   bindVideo();
   const z=LS.get('zoom'+K.name+':'+(K.v.getSettings().deviceId||''),null);
@@ -1164,10 +1182,14 @@ async function reopenVideo(id){
   const T=[vcons(id,1),vcons(id,0)];
   if(prev&&prev!==id)T.push(vcons(prev,1),vcons(prev,0));
   T.push(vcons(null,0));
-  let t=null;
-  for(const c of T){try{t=(await navigator.mediaDevices.getUserMedia({video:c})).getVideoTracks()[0];break}catch(e){}}
+  let t=null,a=null;
+  for(const c of T){
+    try{const s=await navigator.mediaDevices.getUserMedia({video:c,audio:AC});t=s.getVideoTracks()[0];a=s.getAudioTracks()[0]||null;break}
+    catch(e){try{t=(await navigator.mediaDevices.getUserMedia({video:c})).getVideoTracks()[0];break}catch(e2){}}
+  }
   K.switching=false;
   if(!t){camErr('Impossibile riaprire la fotocamera: ricarica la pagina.');updCamUI();sendSt();return false}
+  if(a){if(K.a&&K.a!==a){try{K.a.stop()}catch(e){}}K.a=a;bindAudio(a)}
   K.v=t;const did=t.getSettings().deviceId;LS.set('lens'+K.name,did);
   bindVideo();remakeCall();
   const z=LS.get('zoom'+K.name+':'+did,null);if(z!=null)setTimeout(()=>setZoom(z),500);
@@ -1289,7 +1311,7 @@ function sendSt(){
     w:v.videoWidth||s.width||0,h:v.videoHeight||s.height||0,fps:Math.round(s.frameRate||0),
     zoom:curZoom(),zc:zc?{min:zc.min,max:zc.max,step:zc.step}:null,
     lens:K.lenses.findIndex(l=>l.id===s.deviceId),lenses:K.lenses.length,switching:K.switching,
-    batt:K.batt?{l:K.batt.level,c:K.batt.charging}:null,free:K.free,rtt:K.rtt,hidden:document.hidden,ps:!!K.prevSosp,parte:K.parte||1});
+    batt:K.batt?{l:K.batt.level,c:K.batt.charging}:null,free:K.free,rtt:K.rtt,hidden:document.hidden,ps:!!K.prevSosp,parte:K.parte||1,mic:audioOk()});
 }
 function camTick(){
   const now=Date.now();
@@ -1331,7 +1353,8 @@ function updCamUI(){
   const ch=chips.join('');const ci=$('#camInfo');if(ci._h!==ch){ci.innerHTML=ch;ci._h=ch}
   const warns=[];
   if(w&&h>w)warns.push('Il video è verticale: tocca “Orizzontale” oppure attiva la rotazione automatica e gira il telefono.');
-  if(K.v&&!K.a)warns.push('Microfono non disponibile: il video sarà senza audio (niente beep di sincronizzazione).');
+  if(K.v&&!audioOk())warns.push(K.a?'Microfono spento (succede su iPhone dopo il blocco schermo): lo riprendo da solo; se resta spento ricarica la pagina.'
+    :'Microfono non disponibile: il video sarà senza audio. Consenti il microfono al sito e ricarica la pagina.');
   if(K.err&&now<K.errUntil)warns.push(K.err);
   if(NAT&&!statoRete().aereo)warns.push('Modalità aereo spenta: una chiamata può interrompere la registrazione.');
   const wb=$('#camWarn'),wh=warns.map(esc).join('<br>');wb.hidden=!warns.length;if(wb._h!==wh){wb.innerHTML=wh;wb._h=wh}
@@ -1384,11 +1407,17 @@ async function openWriter(name,type){
 function onWriteErr(m){camErr('Errore di scrittura ('+m+'). Spazio esaurito? Registrazione fermata.');if(K.R)stopRec()}
 function pickMime(){
   if(!window.MediaRecorder)return null;
+  // iPhone/iPad/Safari: 'video/mp4' semplice (Safari sceglie da solo H.264 + AAC, audio compreso)
+  const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)||/^Apple/.test(navigator.vendor||'');
+  if(apple){try{if(MediaRecorder.isTypeSupported('video/mp4'))return'video/mp4'}catch(e){}}
   const L=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1.42E01F,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=h264,opus','video/x-matroska;codecs=avc1,opus','video/webm;codecs=vp8,opus','video/webm'];
   return L.find(t=>{try{return MediaRecorder.isTypeSupported(t)}catch(e){return false}})||'';
 }
 async function startRec(at,base){
   if(K.R||!K.stream||K.switching)return;
+  if(!audioOk())await riprendiAudio(true).catch(()=>false);
+  if(K.R||!K.stream||K.switching)return;
+  if(!audioOk())camErr('Microfono spento: questo video sarà senza audio. Consenti il microfono al sito e ricarica la pagina.');
   const mime=pickMime();
   if(mime===null){camErr('Questo browser non supporta la registrazione video.');return}
   const R={bytes:0,t0:0,stopReq:false,stopping:false};K.R=R;
